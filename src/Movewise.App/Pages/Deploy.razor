@@ -54,14 +54,14 @@
             @if (Report is null || !Report.CanDeploy)
             {
                 <div class="alert warn">
-                    @(Report is null ? "Run the pre-flight checks first." : Report.HasBlockers ? "Pre-flight found blockers. Fix them before deploying." : "There's nothing to create.")
+                    @(Report is null ? "Run the pre-flight checks first." : Report.HasBlockers && !Report.BlockedSkipped ? "Pre-flight found blockers. Fix them before deploying." : "There's nothing to deploy.")
                     <a href="preflight">Go to Pre-flight</a>
                 </div>
             }
             else
             {
                 <section class="card deploy-start">
-                    <h2>Ready to create @Report.CreateCount polic@(Report.CreateCount == 1 ? "y" : "ies") in @DestinationName</h2>
+                    <h2>Ready to deploy to @DestinationName: @Planned(Report)</h2>
                     <ul class="plan-list">
                         @if (Report.BlockedSkipped && Report.BlockedCount > 0)
                         {
@@ -139,9 +139,9 @@
             {
                 <div class="alert bad confirm" role="alertdialog" aria-labelledby="rollback-title">
                     <b id="rollback-title">@RollbackQuestion</b>
-                    <span>Only objects this run created are deleted; everything that was there before stays. Deleted groups can be restored from Entra ID's deleted groups for 30 days. Policies can't be restored.</span>
+                    <span>Only objects this run created are deleted; everything else that was there before stays. Deleted groups can be restored from Entra ID's deleted groups for 30 days. Policies can't be restored.</span>
                     <div class="actions">
-                        <button class="btn danger" @onclick="RollbackAsync">Delete them</button>
+                        <button class="btn danger" @onclick="RollbackAsync">Roll back</button>
                         <button class="btn ghost" @onclick="@(() => confirmRollback = false)">Cancel</button>
                     </div>
                 </div>
@@ -358,12 +358,19 @@
             var settings = Run!.Steps.Count(s => s.IsSettings && s.Status == StepStatus.Done);
             var updated = Run.Steps.Count(s => s.UpdateOf is not null && s.Status == StepStatus.Done);
             var created = Run.DoneCount - settings - updated;
-            var parts = new List<string>();
-            if (created > 0 || settings + updated == 0) parts.Add($"{created} object{(created == 1 ? "" : "s")} created");
-            if (updated > 0) parts.Add($"{updated} existing polic{(updated == 1 ? "y" : "ies")} updated");
-            if (settings > 0) parts.Add($"{settings} setting{(settings == 1 ? "" : "s")} changed");
-            return parts.Count > 1 ? string.Join(", ", parts.SkipLast(1)) + " and " + parts[^1] : parts[0];
+            return Counts(created, updated, settings, " created", " updated", " changed");
         }
+    }
+
+    static string Planned(PreflightReport report) => Counts(report.NewCount, report.UpdateCount, report.SettingsCount, " to create", " to update", " to change");
+
+    static string Counts(int created, int updated, int settings, string create, string update, string change)
+    {
+        var parts = new List<string>();
+        if (created > 0 || settings + updated == 0) parts.Add($"{created} object{(created == 1 ? "" : "s")}{create}");
+        if (updated > 0) parts.Add($"{updated} existing polic{(updated == 1 ? "y" : "ies")}{update}");
+        if (settings > 0) parts.Add($"{settings} setting{(settings == 1 ? "" : "s")}{change}");
+        return parts.Count > 1 ? string.Join(", ", parts.SkipLast(1)) + " and " + parts[^1] : parts[0];
     }
 
     string RollbackQuestion
@@ -371,9 +378,12 @@
         get
         {
             var created = Run!.CreatedInDestination - SettingsChanged;
+            var changed = $"{SettingsChanged} setting{(SettingsChanged == 1 ? "" : "s")} and polic{(SettingsChanged == 1 ? "y" : "ies")}";
+            if (created == 0 && SettingsChanged > 0)
+                return $"Put back the {changed} this run changed in {Run.DestinationName}?";
             var question = $"Delete the {created} object{(created == 1 ? "" : "s")} this run created in {Run.DestinationName}";
             return SettingsChanged > 0
-                ? $"{question}, and put back the {SettingsChanged} setting{(SettingsChanged == 1 ? "" : "s")} and polic{(SettingsChanged == 1 ? "y" : "ies")} it changed?"
+                ? $"{question}, and put back the {changed} it changed?"
                 : question + "?";
         }
     }

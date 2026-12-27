@@ -160,15 +160,14 @@ public static class Deployer
                     var current = await ReadForUpdateAsync(graph, type, existingId, step.Assignments is not null, ct);
                     step.Previous = type.UpdateWith == UpdateMethod.Put
                         ? current
-                        : SettingsDiff.Only(current, values.Select(p => p.Key).Where(k => k != "@odata.type")
-                            .Concat(step.Assignments is null ? [] : ["assignments"]));
+                        : SettingsDiff.Only(current, ChangedBy(step, values));
                     step.DestinationId = existingId;
                 }
                 await Update(StepStatus.Creating);
 
                 await SendUpdateAsync(graph, type, existingId, values, ct);
                 await Update(StepStatus.Created);
-                var updated = values.Select(p => p.Key).Where(k => k != "@odata.type").Concat(step.Assignments is null ? [] : ["assignments"]).ToList();
+                var updated = ChangedBy(step, values);
                 var afterFailure = await AfterCreateAsync(tenant, run, step, isRetry, save, ct);
                 if (afterFailure is null)
                     await Update(StepStatus.Done, $"Updated: {string.Join(", ", updated)}.");
@@ -460,6 +459,13 @@ public static class Deployer
         }
     }
 
+    /// <summary>The settings a Graph policy's update changes, with the apps and assignments that are sent separately.</summary>
+    static IReadOnlyList<string> ChangedBy(DeployStep step, JsonObject values) =>
+        values.Select(p => p.Key).Where(k => k != "@odata.type")
+            .Concat(step.Apps is null ? [] : ["apps"])
+            .Concat(step.Assignments is null ? [] : ["assignments"])
+            .ToList();
+
     /// <summary>Changes an existing policy: PUT with the whole policy, or PATCH with what differs.</summary>
     static async Task SendUpdateAsync(IGraphWriter graph, ResourceType type, string id, JsonObject values, CancellationToken ct)
     {
@@ -601,7 +607,8 @@ public static class Deployer
             }
         }
 
-        if (step.Apps is { Count: > 0 } && type.TargetAppsPath is not null)
+        // An update sends an empty list too, as for assignments below.
+        if (step.Apps is not null && (step.Apps.Count > 0 || step.UpdateOf is not null) && type.TargetAppsPath is not null)
         {
             try
             {
@@ -613,7 +620,8 @@ public static class Deployer
             }
         }
 
-        if (step.Assignments is { Count: > 0 } && type.AssignPath is not null)
+        // An update sends an empty list too: that's what takes the policy's old assignments away.
+        if (step.Assignments is not null && (step.Assignments.Count > 0 || step.UpdateOf is not null) && type.AssignPath is not null)
         {
             var assignments = (JsonArray)step.Assignments.DeepClone();
             var missing = Resolve(assignments, run);
@@ -652,7 +660,8 @@ public static class Deployer
 
     /// <summary>
     /// Creates the policy's rules that don't exist yet, each pointing at the new policy. On a retry, a rule that
-    /// "already exists" is taken to be the one the interrupted attempt created.
+    /// "already exists" is taken to be the one an earlier attempt created only if that attempt got no answer. Otherwise
+    /// it was in the destination already and isn't this run's, so rollback mustn't remove it.
     /// </summary>
     static async Task<string?> CreateRulesAsync(IPowerShell shell, ResourceType type, DeployStep step, bool isRetry, Func<Task> save, CancellationToken ct)
     {
@@ -670,18 +679,25 @@ public static class Deployer
             parameters[cmdlets.PolicyParameter] = step.DisplayName;
             NoteNotCopied(step, notCopied, name);
 
+            var sentBefore = isRetry && string.Equals(step.PendingRule, name, StringComparison.OrdinalIgnoreCase);
+            step.PendingRule = name;
+            await save();
             try
             {
                 await shell.InvokeAsync(cmdlets.New, parameters, ct);
             }
-            catch (PowerShellException ex) when (isRetry && ex.IsAlreadyExists)
+            catch (PowerShellException ex) when (sentBefore && ex.IsAlreadyExists)
             {
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                // A clear refusal means no rule was made; only an unanswered request may have made one.
+                if (!IsUncertain(ex, ct))
+                    step.PendingRule = null;
                 return $"Created, but its rule \"{name}\" couldn't be created: {ex.Message}";
             }
 
+            step.PendingRule = null;
             step.CreatedRules.Add(name);
             await save();
         }
@@ -809,13 +825,20 @@ public static class Deployer
                     var previous = (JsonObject)step.Previous.DeepClone();
                     var assignments = previous["assignments"] as JsonArray;
                     previous.Remove("assignments");
+                    var apps = DeployPlanner.AppsToSend(previous["apps"]);
+                    previous.Remove("apps");
                     if (type.UpdateWith == UpdateMethod.Patch && step.Body["@odata.type"] is { } odataType)
                         previous["@odata.type"] = odataType.DeepClone();
                     await SendUpdateAsync(graph, type, updatedId, previous, inFlight);
+                    if (apps is not null && step.Apps is not null && type.TargetAppsPath is { } appsPath)
+                        await graph.PostAsync(Expand(appsPath, updatedId), new JsonObject { ["apps"] = apps }, inFlight);
                     if (assignments is not null && type.AssignPath is { } assignPath)
                         await graph.PostAsync(Expand(assignPath, updatedId), new JsonObject { [type.AssignBodyProperty] = assignments.DeepClone() }, inFlight);
                     step.Status = StepStatus.RolledBack;
-                    step.Message = "Put back as it was.";
+                    // Runs saved by 0.3.0 and earlier didn't keep the apps a policy covered.
+                    step.Message = step.Apps is not null && apps is null
+                        ? "Put back as it was, except the apps it covers: this run has no copy of them. Check them in the admin center."
+                        : "Put back as it was.";
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

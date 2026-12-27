@@ -14,7 +14,8 @@ public static class MappingCsv
     public const string Remove = "remove";
     public const string Map = "map";
 
-    public sealed record ImportResult(int Applied, IReadOnlyList<string> Problems);
+    /// <param name="NoLongerCreated">Objects that were to be created before the import, and got another decision from it.</param>
+    public sealed record ImportResult(int Applied, IReadOnlyList<string> Problems, IReadOnlyList<Mapping> NoLongerCreated);
 
     public static string Write(MappingPlan plan)
     {
@@ -31,14 +32,15 @@ public static class MappingCsv
             };
             var destinationId = decision == Map ? mapping.Destination?.Id ?? "" : "";
             var destinationName = decision == Map ? mapping.Destination?.DisplayName ?? "" : "";
-            text.AppendLine(string.Join(",", new[] { mapping.TargetType, mapping.Source.Id, mapping.Source.DisplayName, decision, destinationId, destinationName }.Select(Quote)));
+            text.AppendLine(string.Join(",", new[] { mapping.TargetType, mapping.Source.Id, mapping.Source.DisplayName, decision, destinationId, destinationName }.Select(Csv.Field)));
         }
         return text.ToString();
     }
 
     /// <summary>
-    /// Applies rows to the plan as manual decisions. Rows for objects the plan doesn't contain, and blank decisions,
-    /// are skipped. Destination IDs are checked against the destination during pre-flight.
+    /// Applies rows to the plan as manual decisions, except that a row saying what was matched automatically keeps that
+    /// match: a partner's domain, say, is kept as it is rather than looked for in the destination. Rows for objects the
+    /// plan doesn't contain, and blank decisions, are skipped. IDs matched by hand are checked during pre-flight.
     /// </summary>
     public static ImportResult Read(MappingPlan plan, string csv)
     {
@@ -46,8 +48,9 @@ public static class MappingCsv
         var applied = 0;
         var rows = ParseRows(csv).ToList();
         if (rows.Count == 0 || !rows[0].Take(Header.Length).SequenceEqual(Header, StringComparer.OrdinalIgnoreCase))
-            return new ImportResult(0, [$"The first row must be the header: {string.Join(",", Header)}"]);
+            return new ImportResult(0, [$"The first row must be the header: {string.Join(",", Header)}"], []);
 
+        var created = plan.Items.Where(m => m.Kind == MatchKind.CreateInDestination).ToList();
         foreach (var (row, line) in rows.Skip(1).Select((row, index) => (row, index + 2)))
         {
             if (row.All(string.IsNullOrWhiteSpace))
@@ -58,7 +61,7 @@ public static class MappingCsv
                 continue;
             }
 
-            var (type, sourceId, decision, destinationId, destinationName) = (row[0].Trim(), row[1].Trim(), row[3].Trim().ToLowerInvariant(), row[4].Trim(), row[5].Trim());
+            var (type, sourceId, decision, destinationId, destinationName) = (row[0].Trim(), Csv.Plain(row[1].Trim()), row[3].Trim().ToLowerInvariant(), Csv.Plain(row[4].Trim()), Csv.Plain(row[5].Trim()));
             var mapping = plan.Find(type, sourceId);
             if (mapping is null)
             {
@@ -71,11 +74,15 @@ public static class MappingCsv
                 case "":
                     continue;
                 case Map when destinationId.Length > 0:
-                    mapping.MapTo(new ObjectRef(destinationId, destinationName.Length > 0 ? destinationName : destinationId));
+                    if (!mapping.RestoreAutomatic(destinationId))
+                        mapping.MapTo(new ObjectRef(destinationId, destinationName.Length > 0 ? destinationName : destinationId));
                     break;
                 case Map:
                     problems.Add($"Line {line}: 'map' needs a DestinationId.");
                     continue;
+                // Migrated along with the policies, which is what "create" says for it.
+                case Create when mapping.Kind == MatchKind.CreatedByMigration:
+                    break;
                 case Create when mapping.CanCreate:
                     mapping.CreateInDestination();
                     break;
@@ -92,7 +99,7 @@ public static class MappingCsv
             applied++;
         }
 
-        return new ImportResult(applied, problems);
+        return new ImportResult(applied, problems, created.Where(m => m.Kind != MatchKind.CreateInDestination).ToList());
     }
 
     static int MappingNamesIndex(string type)
@@ -100,9 +107,6 @@ public static class MappingCsv
         var index = MappingNames.Order.ToList().IndexOf(type);
         return index < 0 ? int.MaxValue : index;
     }
-
-    static string Quote(string value) =>
-        value.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
 
     /// <summary>RFC 4180 rows: quoted fields may contain commas, quotes ("") and line breaks.</summary>
     static IEnumerable<List<string>> ParseRows(string csv)

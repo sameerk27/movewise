@@ -13,6 +13,7 @@ namespace Movewise.App;
 public partial class MainWindow : Window
 {
     readonly MigrationService _migration;
+    readonly ApplicationsService _applications;
 
     public MainWindow()
     {
@@ -33,6 +34,7 @@ public partial class MainWindow : Window
         services.AddSingleton<AppRegistrationCreator>();
         var provider = services.BuildServiceProvider();
         _migration = provider.GetRequiredService<MigrationService>();
+        _applications = provider.GetRequiredService<ApplicationsService>();
         Resources.Add("services", provider);
 
         InitializeComponent();
@@ -51,10 +53,10 @@ public partial class MainWindow : Window
     /// <summary>Closing mid-deployment is safe (the run can be resumed), but shouldn't happen by accident.</summary>
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (_migration.IsBusy)
+        if (_migration.IsBusy || _applications.IsBusy)
         {
             var answer = MessageBox.Show(this,
-                "A deployment is still writing to the destination tenant.\n\nIf you close Movewise now, the run stops. You can open it again from the Deploy screen to finish it or roll it back.\n\nClose anyway?",
+                $"A deployment is still writing to the destination tenant.\n\nIf you close Movewise now, the run stops. You can open it again from the Deploy screen{(_applications.IsBusy ? " in Applications" : "")} to finish it or roll it back.\n\nClose anyway?",
                 "Movewise", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
             if (answer != MessageBoxResult.Yes)
                 e.Cancel = true;

@@ -286,14 +286,10 @@
     {
         var path = FileDialogs.SaveCsv("Save set-up-by-hand report", $"Movewise manual setup {DateTime.Now:yyyy-MM-dd HHmm}.csv");
         if (path is null) return;
-        static string Csv(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
-        var lines = new List<string> { "Area,Name,Details" };
-        lines.AddRange(State.ManualSetup.Select(item => string.Join(",", Csv(item.Area), Csv(item.Name), Csv(item.Details))));
-        lines.AddRange(State.ManualSetupWarnings.Select(warning => string.Join(",", Csv("Read warning"), Csv(""), Csv(warning))));
         saveError = null;
         try
         {
-            System.IO.File.WriteAllLines(path, lines, System.Text.Encoding.UTF8);
+            System.IO.File.WriteAllText(path, Movewise.Core.Export.ManualSetupCsv.Write(State.ManualSetup, State.ManualSetupWarnings), System.Text.Encoding.UTF8);
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
         {

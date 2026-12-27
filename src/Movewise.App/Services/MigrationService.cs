@@ -527,7 +527,7 @@ public sealed class MigrationService(AuthService auth, MigrationState state, Mov
         if (Decisions(state.Mapping) != decisions || !state.MappingIsCurrent)
             throw new InvalidOperationException("The mapping or the selection changed while the dry run was running. Run it again.");
         state.SetPreflight(report);
-        DiagnosticLog.Info($"Pre-flight: {report.CreateCount} to create, {report.SkipCount} skipped, {report.BlockedCount} blocked. Findings: " + string.Join("; ", report.Findings.Select(f => $"{f.Severity} {f.Title}")));
+        DiagnosticLog.Info($"Pre-flight: {report.NewCount} to create, {report.ChangeCount} to change, {report.SkipCount} skipped, {report.BlockedCount} blocked. Findings: " + string.Join("; ", report.Findings.Select(f => $"{f.Severity} {f.Title}")));
     });
 
     /// <summary>
@@ -583,6 +583,22 @@ public sealed class MigrationService(AuthService auth, MigrationState state, Mov
     {
         if (mapping.Kind == MatchKind.CreateInDestination && mapping.TargetType != ResourceRegistry.Group)
             state.Selected.Remove(mapping.Key);
+    }
+
+    /// <summary>
+    /// Applies a saved mapping to the current one. Its decisions add objects to the migration, and take them out of it
+    /// again, just as making them on the Map screen does.
+    /// </summary>
+    public MappingCsv.ImportResult ImportMapping(string csv)
+    {
+        var plan = state.Mapping ?? throw new InvalidOperationException("Match the dependencies first.");
+        var result = MappingCsv.Read(plan, csv);
+        foreach (var mapping in result.NoLongerCreated.Where(m => m.TargetType != ResourceRegistry.Group))
+            state.Selected.Remove(mapping.Key);
+        foreach (var mapping in plan.Items.Where(m => m.Kind == MatchKind.CreateInDestination).ToList())
+            CreateInDestination(mapping);
+        state.NotifyChanged();
+        return result;
     }
 
     // ---------- Deploy ----------
@@ -651,7 +667,7 @@ public sealed class MigrationService(AuthService auth, MigrationState state, Mov
         if (report.HasBlockers && !report.BlockedSkipped)
             throw new InvalidOperationException("Pre-flight found new blockers. Fix them on the Pre-flight screen, then deploy.");
         if (report.CreateCount == 0)
-            throw new InvalidOperationException("There's nothing to create: every selected policy is skipped or already in the destination.");
+            throw new InvalidOperationException("There's nothing to deploy: every selected policy is skipped or already in the destination.");
 
         var run = DeployPlanner.Plan(report, state.Mapping!, source.Info, destination.Info);
         run.Folder = RunStore.NewRunFolder(source.Info.InitialDomain, destination.Info.InitialDomain, run.RunId, RunsRoot);

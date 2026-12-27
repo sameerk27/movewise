@@ -1,0 +1,69 @@
+@using Movewise.Core.Deploy
+@inject MigrationState State
+@inject ApplicationsState Apps
+@inject MigrationService Migration
+@inject ApplicationsService AppRuns
+@implements IDisposable
+
+@* The way back to a run from any point: the Deploy step itself opens only after a pre-flight with something to deploy. *@
+@if (runs.Count > 0)
+{
+    <div class="earlier-runs" role="region" aria-label="Earlier runs">
+        <span>
+            <b>@Summary</b>
+            <span class="muted small">@(CurrentRun is not null ? "One is open now." : "Open one to see its results, finish it or roll it back.")</span>
+        </span>
+        <a class="btn ghost small-btn" href="@(Applications ? "apps/deploy" : "deploy")">@(CurrentRun is not null ? "Go to the open run" : "Open earlier runs")</a>
+    </div>
+}
+
+@code {
+    /// <summary>The Applications section's runs rather than the policy migration's.</summary>
+    [Parameter] public bool Applications { get; set; }
+
+    IReadOnlyList<RunSummary> runs = [];
+    string? loadedFor;
+
+    DeployRun? CurrentRun => Applications ? Apps.Run : State.Run;
+
+    string Summary
+    {
+        get
+        {
+            var unfinished = runs.Count(r => r.Remaining > 0 && !r.RolledBack);
+            return $"{runs.Count} earlier {(Applications ? "app " : "")}run{(runs.Count == 1 ? "" : "s")} into {State.Destination?.Info.DisplayName}{(unfinished > 0 ? $", {unfinished} unfinished" : "")}.";
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        State.Changed += OnStateChanged;
+        Load();
+    }
+
+    void Load()
+    {
+        var tenant = State.Destination?.Info.TenantId;
+        if (tenant == loadedFor)
+            return;
+        loadedFor = tenant;
+        try
+        {
+            runs = Applications ? AppRuns.PreviousRuns() : Migration.PreviousRuns();
+        }
+        catch (Exception ex)
+        {
+            // Only a shortcut: the Deploy screen shows the error itself.
+            runs = [];
+            DiagnosticLog.Error("Couldn't list earlier runs.", ex);
+        }
+    }
+
+    void OnStateChanged() => InvokeAsync(() =>
+    {
+        Load();
+        StateHasChanged();
+    });
+
+    public void Dispose() => State.Changed -= OnStateChanged;
+}

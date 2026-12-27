@@ -37,6 +37,10 @@
         }
         else if (Report is not null)
         {
+            if (!Report.CanDeploy)
+            {
+                <EarlierRuns Applications="true" />
+            }
             <div class="preflight">
                 <section class="stack gap">
                     <div class="stats four">

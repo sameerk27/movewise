@@ -54,6 +54,9 @@ public sealed class Mapping
     public MatchKind Kind { get; private set; }
     public ObjectRef? Destination { get; private set; }
 
+    // The match found automatically, kept while the admin's own decision replaces it.
+    (MatchKind Kind, ObjectRef? Destination)? _automatic;
+
     public string Key => MappingPlan.KeyOf(TargetType, Source.Id);
     public bool IsResolved => Kind != MatchKind.Unresolved;
     public bool IsDecision => Kind is MatchKind.Manual or MatchKind.CreateInDestination or MatchKind.RemoveFromPolicies;
@@ -70,6 +73,20 @@ public sealed class Mapping
     {
         Kind = kind;
         Destination = destination;
+        if (IsResolved && !IsDecision)
+            _automatic = (kind, destination);
+    }
+
+    /// <summary>
+    /// Goes back to the match found automatically, if it was to this destination object. Returns false, changing
+    /// nothing, when it wasn't.
+    /// </summary>
+    public bool RestoreAutomatic(string destinationId)
+    {
+        if (_automatic is not { } automatic || !string.Equals(automatic.Destination?.Id, destinationId, StringComparison.OrdinalIgnoreCase))
+            return false;
+        Resolve(automatic.Kind, automatic.Destination);
+        return true;
     }
 
     public void MapTo(ObjectRef destination) => Resolve(MatchKind.Manual, destination);
@@ -89,6 +106,7 @@ public sealed class Mapping
     public Mapping WithUsedBy(IReadOnlyList<string> usedBy)
     {
         var copy = new Mapping { TargetType = TargetType, Source = Source, UsedBy = usedBy, SourceDetails = SourceDetails, Note = Note };
+        copy._automatic = _automatic;
         copy.Resolve(Kind, Destination);
         return copy;
     }
