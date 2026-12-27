@@ -422,13 +422,9 @@
             fileError = $"Couldn't open {Path.GetFileName(path)}. If it's open in Excel, close it and try again. ({ex.Message})";
             return;
         }
-        var result = MappingCsv.Read(Plan, text);
-        // A "create" row adds the object to the migration, as the Create button does.
-        foreach (var mapping in Plan.Items.Where(m => m.Kind == MatchKind.CreateInDestination).ToList())
-            Migration.CreateInDestination(mapping);
+        var result = Migration.ImportMapping(text);
         var imported = $"Applied {result.Applied} decision{(result.Applied == 1 ? "" : "s")} from {Path.GetFileName(path)}."
             + (result.Problems.Count > 0 ? $" {result.Problems.Count} row{(result.Problems.Count == 1 ? " was" : "s were")} skipped:" : "");
-        State.NotifyChanged();
         if (!State.MappingIsCurrent)
             await BuildAsync();
         message = imported;

@@ -8,14 +8,14 @@ public static class ReportCsv
     public static string Write(PreflightReport report, string source, string destination)
     {
         var text = new StringBuilder();
-        text.AppendLine($"Movewise pre-flight,{Quote(source)} to {Quote(destination)},{DateTime.Now:yyyy-MM-dd HH:mm}");
+        text.AppendLine($"Movewise pre-flight,{Csv.Field(source)} to {Csv.Field(destination)},{DateTime.Now:yyyy-MM-dd HH:mm}");
         text.AppendLine();
         text.AppendLine("Severity,Finding,Detail,Item");
         foreach (var finding in report.Findings)
         {
             IReadOnlyList<string> items = finding.Items.Count == 0 ? [""] : finding.Items;
             foreach (var item in items)
-                text.AppendLine(string.Join(",", finding.Severity.ToString(), Quote(finding.Title), Quote(finding.Detail), Quote(item)));
+                text.AppendLine(string.Join(",", finding.Severity.ToString(), Csv.Field(finding.Title), Csv.Field(finding.Detail), Csv.Field(item)));
         }
 
         text.AppendLine();
@@ -23,15 +23,12 @@ public static class ReportCsv
         foreach (var policy in report.Policies)
         {
             text.AppendLine(string.Join(",",
-                Quote(policy.Source.DisplayName),
-                Quote(policy.Source.Type.DisplayName),
+                Csv.Field(policy.Source.DisplayName),
+                Csv.Field(policy.Source.Type.DisplayName),
                 policy.Outcome.ToString(),
-                Quote(string.Join(" | ", policy.Reasons)),
-                Quote(string.Join(" | ", policy.Policy.Changes.Select(c => c.Description)))));
+                Csv.Field(string.Join(" | ", policy.Reasons)),
+                Csv.Field(string.Join(" | ", policy.Policy.Changes.Select(c => c.Description)))));
         }
         return text.ToString();
     }
-
-    internal static string Quote(string value) =>
-        value.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
 }

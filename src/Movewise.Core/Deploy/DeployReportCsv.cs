@@ -1,5 +1,4 @@
 using System.Text;
-using Movewise.Core.Preflight;
 
 namespace Movewise.Core.Deploy;
 
@@ -9,19 +8,19 @@ public static class DeployReportCsv
     public static string Write(DeployRun run)
     {
         var text = new StringBuilder();
-        text.AppendLine($"Movewise deployment {run.RunId},{ReportCsv.Quote(run.SourceName)} to {ReportCsv.Quote(run.DestinationName)},{run.Started:yyyy-MM-dd HH:mm}");
+        text.AppendLine($"Movewise deployment {run.RunId},{Csv.Field(run.SourceName)} to {Csv.Field(run.DestinationName)},{run.Started:yyyy-MM-dd HH:mm}");
         text.AppendLine();
         text.AppendLine("Name,Type,Status,DestinationId,SourceId,Message,FollowUp");
         foreach (var step in run.Steps)
         {
             text.AppendLine(string.Join(",",
-                ReportCsv.Quote(step.DisplayName),
-                ReportCsv.Quote(step.TypeName),
+                Csv.Field(step.DisplayName),
+                Csv.Field(step.TypeName),
                 step.Status.ToString(),
-                step.DestinationId ?? "",
-                step.SourceId,
-                ReportCsv.Quote(step.Message ?? ""),
-                ReportCsv.Quote(string.Join(" | ", step.Notes))));
+                Csv.Field(step.DestinationId ?? ""),
+                Csv.Field(step.SourceId),
+                Csv.Field(step.Message ?? ""),
+                Csv.Field(string.Join(" | ", step.Notes))));
         }
         return text.ToString();
     }

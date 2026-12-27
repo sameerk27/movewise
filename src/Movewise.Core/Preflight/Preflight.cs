@@ -84,7 +84,17 @@ public sealed record PolicyResult(TransformedPolicy Policy, Outcome Outcome, IRe
 
 public sealed record PreflightReport(IReadOnlyList<PolicyResult> Policies, IReadOnlyList<Finding> Findings)
 {
+    /// <summary>Everything deploying would do: <see cref="NewCount"/> and <see cref="ChangeCount"/> together.</summary>
     public int CreateCount => Policies.Count(p => p.Outcome == Outcome.Create);
+
+    /// <summary>New objects in the destination.</summary>
+    public int NewCount => CreateCount - ChangeCount;
+
+    /// <summary>Settings every tenant has, and existing policies updated in place: changed rather than created.</summary>
+    public int ChangeCount => UpdateCount + SettingsCount;
+    public int UpdateCount => Policies.Count(p => p.Outcome == Outcome.Create && p.UpdatesId is not null);
+    public int SettingsCount => Policies.Count(p => p.Outcome == Outcome.Create && p.Source.Type.IsSettings);
+
     public int SkipCount => Policies.Count(p => p.Outcome is Outcome.Skip or Outcome.UseExisting);
     public int BlockedCount => Policies.Count(p => p.Outcome == Outcome.Blocked);
     public int WarningCount => Findings.Count(f => f.Severity == Severity.Warning);
@@ -386,6 +396,7 @@ public static partial class PreflightCheck
         // An existing policy is in use, so it isn't moved to report-only or test mode; it takes the source's state.
         var updateChanges = new Dictionary<string, (string Id, JsonObject Current, IReadOnlyList<string> Changed)>();
         var updatedPolicies = new List<string>();
+        var switchedOn = new List<string>();
         var asTheyAre = options with { ConditionalAccessReportOnly = false, MakeSafe = false };
         foreach (var group in updates.GroupBy(p => p.Type))
         {
@@ -435,11 +446,14 @@ public static partial class PreflightCheck
                 // A PATCH or a Set cmdlet sends only the settings the source has (an explicit null clears one). A setting
                 // the source doesn't have at all would stay as it is, so it isn't listed as a change.
                 var cantChange = new List<string>();
+                // Preservation Lock can never be taken off again, not even by rolling back, so it's never switched on.
+                if (type.Id == ResourceRegistry.RetentionPolicy && changed.Remove("RestrictiveRetention"))
+                    cantChange.Add("RestrictiveRetention (Preservation Lock)");
                 if (type.UpdateWith != UpdateMethod.Put)
                 {
                     var desired = transformed[index].Desired;
                     var onlyInDestination = changed
-                        .Where(k => k is not ("rules" or "assignments" or "apps") && !desired.ContainsKey(k))
+                        .Where(k => k is not "rules" && !desired.ContainsKey(k))
                         .ToList();
                     cantChange.AddRange(onlyInDestination);
                     changed = changed.Except(onlyInDestination).ToList();
@@ -461,6 +475,11 @@ public static partial class PreflightCheck
                         : $"Differs only in what can't be changed in place ({string.Join(", ", cantChange)}); change that in the admin center.");
                     continue;
                 }
+                var asSource = transformed[index].Desired;
+                var safe = Transformer.Transform(policy, plan, options with { ConditionalAccessReportOnly = true, MakeSafe = true }).Desired;
+                switchedOn.AddRange(changed
+                    .Where(k => TurnsOn(k, asSource[k]) || !JsonNode.DeepEquals(asSource[k], safe[k]))
+                    .Select(k => $"{policy.DisplayName} ({type.DisplayName}): {k} changes from {Shown(existing.Settings[k])} to {Shown(asSource[k])}"));
                 updateChanges[key] = (existing.SourceId, existing.Settings, changed);
                 updatedPolicies.Add($"{policy.DisplayName} ({type.DisplayName}): {string.Join(", ", changed.Take(6))}{(changed.Count > 6 ? $" and {changed.Count - 6} more" : "")}" +
                     (cantChange.Count > 0 ? $". Can't be changed in place, so left as it is: {string.Join(", ", cantChange)}" : ""));
@@ -473,6 +492,14 @@ public static partial class PreflightCheck
                 "These already exist in the destination and are changed to match: only the settings listed, and their assignments are replaced. " +
                 "They stay switched on or off as the source has them, and the change takes effect straight away. Rolling back puts them back as they were.",
                 updatedPolicies));
+        }
+        if (switchedOn.Count > 0)
+        {
+            findings.Add(new Finding(Severity.Warning,
+                $"Existing policies that will be switched on · {switchedOn.Count}",
+                "These are off, or in test or report-only mode, in the destination, and on in the source. Updating them switches them on, so they start blocking, " +
+                "changing or deleting straight away. That includes policies an earlier run created in test mode. To keep them as they are, choose to skip name conflicts.",
+                switchedOn));
         }
 
         // The names a renamed policy and its rules end up with must be free too.
@@ -828,6 +855,13 @@ public static partial class PreflightCheck
         (policy["rules"] as JsonArray ?? []).OfType<JsonObject>()
             .Select(r => r["Name"] is JsonValue name && name.TryGetValue<string>(out var text) ? text : "")
             .Where(n => n.Length > 0);
+
+    /// <summary>Whether giving this on/off setting this value switches the policy on.</summary>
+    static bool TurnsOn(string setting, JsonNode? value) =>
+        (setting.Equals("state", StringComparison.OrdinalIgnoreCase) || setting.Equals("enabled", StringComparison.OrdinalIgnoreCase) || setting.Equals("isEnabled", StringComparison.OrdinalIgnoreCase))
+        && value is JsonValue v && (v.TryGetValue<bool>(out var on) ? on : v.TryGetValue<string>(out var text) && text.Equals("enabled", StringComparison.OrdinalIgnoreCase));
+
+    static string Shown(JsonNode? value) => value is null ? "not set" : value.ToString();
 
     /// <summary>
     /// True for a policy that acts as soon as it's created, because it has no test mode: Defender policies, label

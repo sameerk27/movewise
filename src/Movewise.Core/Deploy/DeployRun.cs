@@ -96,6 +96,9 @@ public sealed class DeployStep
     /// <summary>The group a Teams policy assignment was last sent for without an answer yet, so a retry can tell whether "already exists" was its own.</summary>
     public string? PendingAssignment { get; set; }
 
+    /// <summary>The rule last sent for creation without an answer yet, so a retry can tell whether "already exists" was its own.</summary>
+    public string? PendingRule { get; set; }
+
     /// <summary>True when Movewise created it in test mode, report-only or switched off, so it has to be turned on afterwards.</summary>
     public bool InTestMode { get; init; }
 

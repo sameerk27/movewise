@@ -130,7 +130,9 @@ sealed class DemoGraph : IGraphWriter
             if (_collections.TryGetValue(basePath, out var list))
             {
                 var created = (JsonObject)body.DeepClone();
-                created["id"] = Guid.NewGuid().ToString();
+                // Graph gives most items an ID; a cross-tenant partner is known by its tenant ID instead.
+                if (IdOf(basePath) == "id")
+                    created["id"] = Guid.NewGuid().ToString();
                 created["createdDateTime"] = DateTimeOffset.UtcNow.ToString("o");
                 // What the service sets itself: a new authentication strength is always a custom one, and an app's
                 // service principal takes its name from the app.
@@ -251,7 +253,7 @@ sealed class DemoGraph : IGraphWriter
             var (basePath, _) = Split(path);
             foreach (var (collection, list) in _collections)
             {
-                var gone = list.Where(i => Matches(basePath, collection, Text(i, "id"))).ToList();
+                var gone = list.Where(i => Matches(basePath, collection, Text(i, IdOf(collection)))).ToList();
                 if (gone.Count == 0)
                     continue;
                 list.RemoveAll(gone.Contains);
@@ -297,7 +299,7 @@ sealed class DemoGraph : IGraphWriter
             }
 
             id = Uri.UnescapeDataString(id);
-            var item = list.FirstOrDefault(i => string.Equals(Text(i, "id"), id, StringComparison.OrdinalIgnoreCase));
+            var item = list.FirstOrDefault(i => string.Equals(Text(i, IdOf(collection)), id, StringComparison.OrdinalIgnoreCase));
             if (item is not null)
                 return (item, remainder.Length > 1 ? remainder[1..] : null);
         }
@@ -340,6 +342,9 @@ sealed class DemoGraph : IGraphWriter
         Add("v1.0/servicePrincipals", principal);
         return new JsonObject { ["application"] = Visible(application), ["servicePrincipal"] = Visible(principal) };
     }
+
+    static string IdOf(string collection) =>
+        collection.Equals("v1.0/policies/crossTenantAccessPolicy/partners", StringComparison.OrdinalIgnoreCase) ? "tenantId" : "id";
 
     static bool Matches(string basePath, string collection, string id) =>
         basePath.Equals($"{collection}/{id}", StringComparison.OrdinalIgnoreCase)

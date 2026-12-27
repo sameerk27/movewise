@@ -119,7 +119,8 @@ public static class AppDeployer
         if (run.Kind != RunKind.Applications)
             throw new InvalidOperationException("This run migrates policies. Open it in Migrations.");
 
-        foreach (var step in run.Steps.Where(s => s.IsUnfinished && !s.CreatedRules.Contains(AppDone)).ToList())
+        // An app whose ID is missing goes through again: its owners and assignments can't be added without it.
+        foreach (var step in run.Steps.Where(s => s.IsUnfinished && (!s.CreatedRules.Contains(AppDone) || s.DestinationId is null)).ToList())
         {
             ct.ThrowIfCancellationRequested();
             await AppAsync(graph, run, step, Saver(step, save, changed), appIds);
@@ -171,6 +172,10 @@ public static class AppDeployer
                 {
                     var current = await graph.GetObjectAsync($"{ItemPath(existingId)}?$select={string.Join(",", AppPreflight.CopiedSettings)}", none);
                     step.Previous = SettingsDiff.Only(Normalizer.Canonicalize(current)!.AsObject(), step.Body.Select(p => p.Key));
+                }
+                // Apart from the copy above, so a retry looks again when this is what failed.
+                if (step.DestinationId is null)
+                {
                     if (IsOwnApp(step))
                     {
                         step.ServicePrincipalId = existingId;
@@ -185,7 +190,8 @@ public static class AppDeployer
                 await Finish(step, StepStatus.Creating, null, save);
                 if (step.Body.Count > 0)
                     await graph.PatchAsync(ItemPath(existingId), step.Body.DeepClone(), none);
-                step.CreatedRules.Add(AppDone);
+                if (!step.CreatedRules.Contains(AppDone))
+                    step.CreatedRules.Add(AppDone);
                 await Finish(step, StepStatus.Created, null, save);
                 return;
             }

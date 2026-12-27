@@ -81,14 +81,8 @@ public static partial class DeployPlanner
         }
 
         JsonArray? apps = null;
-        if (type.TargetAppsPath is not null && body.TryGetPropertyValue("apps", out var appList) && body.Remove("apps") && appList is JsonArray list)
-        {
-            // Only the app identifier is sent; the rest belongs to the source.
-            apps = new JsonArray(list.OfType<JsonObject>()
-                .Where(a => a["mobileAppIdentifier"] is JsonObject)
-                .Select(a => (JsonNode)new JsonObject { ["mobileAppIdentifier"] = a["mobileAppIdentifier"]!.DeepClone() })
-                .ToArray());
-        }
+        if (type.TargetAppsPath is not null && body.TryGetPropertyValue("apps", out var appList) && body.Remove("apps"))
+            apps = AppsToSend(appList);
 
         // Rules are created once their policy exists.
         JsonArray? rules = null;
@@ -128,8 +122,9 @@ public static partial class DeployPlanner
                 SourceId = result.Source.SourceId,
                 DisplayName = displayName,
                 Body = body,
-                // Assignments posted one at a time can't be replaced that way; an update leaves them as they are.
-                Assignments = changes.Contains("assignments") && !type.AssignOneByOne ? assignments ?? [] : null,
+                // Assignments posted one at a time can't be replaced that way; an update leaves them as they are. So does
+                // one whose source has no list at all: only an empty list says the policy should have no assignments.
+                Assignments = changes.Contains("assignments") && !type.AssignOneByOne ? assignments : null,
                 Apps = changes.Contains("apps") ? apps : null,
                 // Rules are changed (or added) with their policy when they differ.
                 Rules = changes.Contains("rules") ? rules : null,
@@ -150,6 +145,21 @@ public static partial class DeployPlanner
             Children = children,
             InTestMode = result.Policy.Changes.Any(c => c.IsTestMode),
         };
+    }
+
+    /// <summary>
+    /// The apps a policy covers, as they're sent: only each app's identifier, since the rest belongs to the tenant they
+    /// were read from. Null when there's no list, or none of its apps can be identified, so it isn't taken for an empty one.
+    /// </summary>
+    internal static JsonArray? AppsToSend(JsonNode? apps)
+    {
+        if (apps is not JsonArray list)
+            return null;
+        var sent = new JsonArray(list.OfType<JsonObject>()
+            .Where(a => a["mobileAppIdentifier"] is JsonObject)
+            .Select(a => (JsonNode)new JsonObject { ["mobileAppIdentifier"] = a["mobileAppIdentifier"]!.DeepClone() })
+            .ToArray());
+        return sent.Count == 0 && list.Count > 0 ? null : sent;
     }
 
     /// <summary>

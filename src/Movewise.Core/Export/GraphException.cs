@@ -15,14 +15,18 @@ public sealed class GraphException(HttpStatusCode status, string code, string me
         var text = await response.Content.ReadAsStringAsync(ct);
         try
         {
-            var error = JsonNode.Parse(text)?["error"];
+            // Usually an object with a code and message, but some services and gateways send only text, or no object at all.
+            var error = (JsonNode.Parse(text) as JsonObject)?["error"];
+            var details = error as JsonObject;
             return new GraphException(response.StatusCode,
-                error?["code"]?.GetValue<string>() ?? response.ReasonPhrase ?? "Error",
-                error?["message"]?.GetValue<string>() ?? text);
+                Text(details?["code"]) ?? response.ReasonPhrase ?? "Error",
+                Text(details?["message"]) ?? Text(error) ?? text);
         }
         catch (System.Text.Json.JsonException)
         {
             return new GraphException(response.StatusCode, response.ReasonPhrase ?? "Error", text);
         }
+
+        static string? Text(JsonNode? node) => node is JsonValue value ? value.ToString() : null;
     }
 }

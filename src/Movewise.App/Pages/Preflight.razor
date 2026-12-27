@@ -48,10 +48,16 @@
                 <div class="alert ok" role="status">@message</div>
             }
 
+            if (!Report.CanDeploy)
+            {
+                <EarlierRuns />
+            }
+
             <div class="preflight">
                 <section class="stack gap">
-                    <div class="stats">
-                        <div class="card stat"><b>@Report.CreateCount</b><span class="muted">will be created</span></div>
+                    <div class="stats four">
+                        <div class="card stat"><b>@Report.NewCount</b><span class="muted">will be created</span></div>
+                        <div class="card stat"><b>@Report.ChangeCount</b><span class="muted">will be changed</span></div>
                         <div class="card stat"><b class="@(Report.SkipCount > 0 ? "warn-text" : "")">@Report.SkipCount</b><span class="muted">skipped or already there</span></div>
                         <div class="card stat"><b class="@(Report.BlockedCount > 0 ? "bad-text" : "")">@Report.BlockedCount</b><span class="muted">blocked</span></div>
                     </div>
@@ -185,7 +191,7 @@
             }
             else
             {
-                <button class="btn primary" disabled title="@(Report?.HasBlockers == true ? "Fix the blockers first, or leave the blocked policies out" : "Nothing to create")">Continue to deploy</button>
+                <button class="btn primary" disabled title="@(Report?.HasBlockers == true ? "Fix the blockers first, or leave the blocked policies out" : "Nothing to deploy")">Continue to deploy</button>
             }
         </div>
     </footer>
